@@ -25,9 +25,12 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
+import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
+import org.apache.commons.compress.archivers.zip.ZipMethod;
 import org.apache.tools.bzip2.CBZip2InputStream;
 import org.apache.tools.bzip2.CBZip2OutputStream;
 import org.apache.tools.tar.TarConstants;
@@ -94,6 +97,7 @@ public class ZipModel {
 			+ TarConstants.CHKSUMLEN //
 			+ 1 // linkFlag
 			+ TarConstants.NAMELEN; // linkName
+	private static final String ZSTD = null;
 
 	/**
 	 * Returns null for an empty stream
@@ -114,8 +118,19 @@ public class ZipModel {
 			if (Arrays.equals(EMPTY_ZIP, buf))
 				return ContentTypeId.ZIP_FILE;
 			ZipInputStream zip = new ZipInputStream(contents);
-			if (zip.getNextEntry() != null) {
-				contents.reset();
+			ZipEntry nextEntry = zip.getNextEntry();
+			if (nextEntry != null) {
+				try {
+					while (nextEntry != null) {
+						if (nextEntry.getMethod() == ZipMethod.ZSTD.getCode() || nextEntry.getMethod() == ZipMethod.ZSTD_DEPRECATED.getCode()) {
+							return ContentTypeId.ZIP_ZSTD_FILE;
+						}
+						nextEntry = zip.getNextEntry();
+					}
+				} finally {
+					contents.reset();
+				}
+				
 				return ContentTypeId.ZIP_FILE;
 			}
 			contents.reset();
@@ -542,10 +557,13 @@ public class ZipModel {
 		if (zipEntry != null) {
 			zipEntry.setTime(node.getTime());
 			if (node instanceof ZipNode) {
+				ZipNode zipNode = (ZipNode) node;
 				monitor.subTask(entryName);
-				zipEntry.setComment(((ZipNode) node).getComment());
-				zipEntry.setMethod(((ZipNode) node).getMethod());
-				if (zipEntry.getMethod() == ZipEntry.STORED) {
+				zipEntry.setComment(zipNode.getComment());
+				zipEntry.setMethod(zipNode.getMethod());
+				if (zipNode.getMethod() == ZipMethod.ZSTD.getCode()) {
+					handleCrc(node, entryName, zipEntry);
+				} else if (zipEntry.getMethod() == ZipEntry.STORED) {
 					handleCrc(node, entryName, zipEntry);
 				}
 			}
@@ -564,8 +582,8 @@ public class ZipModel {
 			}
 		}
 
-		if (out instanceof ZipArchiveOutputStream)
-			((ZipArchiveOutputStream) out).putArchiveEntry(new ZipArchiveEntry(zipEntry));
+		if (out instanceof ZipOutputStream)
+			((ZipOutputStream) out).putNextEntry(zipEntry);
 		else if (out instanceof TarOutputStream)
 			((TarOutputStream) out).putNextEntry(tarEntry);
 		Utils.readAndWrite(node.getContent(), out, false);
