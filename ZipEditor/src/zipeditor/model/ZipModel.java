@@ -24,11 +24,9 @@ import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
 import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 import org.apache.commons.compress.archivers.zip.ZipArchiveEntry;
-import org.apache.commons.compress.archivers.zip.ZipArchiveInputStream;
 import org.apache.commons.compress.archivers.zip.ZipArchiveOutputStream;
 import org.apache.commons.compress.archivers.zip.ZipMethod;
 import org.apache.tools.bzip2.CBZip2InputStream;
@@ -117,23 +115,18 @@ public class ZipModel {
 				return null;
 			if (Arrays.equals(EMPTY_ZIP, buf))
 				return ContentTypeId.ZIP_FILE;
-			ZipInputStream zip = new ZipInputStream(contents);
-			ZipEntry nextEntry = zip.getNextEntry();
-			if (nextEntry != null) {
-				try {
-					while (nextEntry != null) {
-						if (nextEntry.getMethod() == ZipMethod.ZSTD.getCode() || nextEntry.getMethod() == ZipMethod.ZSTD_DEPRECATED.getCode()) {
-							return ContentTypeId.ZIP_ZSTD_FILE;
-						}
-						nextEntry = zip.getNextEntry();
-					}
-				} finally {
+			try {
+				ZipArchiveEntry nextEntry = new org.apache.commons.compress.archivers.zip.ZipArchiveInputStream(contents).getNextZipEntry();
+				if (nextEntry != null) {
 					contents.reset();
+					boolean hasZstd = ZipStreamFacade.containsZstdEntry(contents);
+					return hasZstd ? ContentTypeId.ZIP_ZSTD_FILE : ContentTypeId.ZIP_FILE;
 				}
-				
-				return ContentTypeId.ZIP_FILE;
+			} catch (IOException ioe) {
+				// not a zip archive
+			} finally {
+				contents.reset();
 			}
-			contents.reset();
 			try {
 				contents.skip(2);
 				CBZip2InputStream bzip = new CBZip2InputStream(contents);
@@ -286,7 +279,7 @@ public class ZipModel {
 				if (zipFile != null)
 					zipEn = zipFile.entries();
 				else
-					zipStream = new ZipInputStream(new FileInputStream(path));
+					zipStream = ZipStreamFacade.openForModel(this, new FileInputStream(path));
 			}
 			root = getRoot(zipStream);
 			readStream(zipEn, zipStream, participant, stopNode);
@@ -350,8 +343,8 @@ public class ZipModel {
 			try {
 				if (en != null)
 					zipEntry = en.hasMoreElements() ? (ZipEntry) en.nextElement() : null;
-				if (zipStream instanceof ZipInputStream)
-					zipEntry = ((ZipInputStream) zipStream).getNextEntry();
+				if (zipStream instanceof ZipStreamFacade)
+					zipEntry = ((ZipStreamFacade) zipStream).getNextEntry();
 				else if (zipStream instanceof TarInputStream)
 					tarEntry = ((TarInputStream) zipStream).getNextEntry();
 				else if (zipStream instanceof RpmInputStream)
@@ -459,9 +452,9 @@ public class ZipModel {
 	}
 
 	private void closeEntry(InputStream zipStream) {
-		if (zipStream instanceof ZipInputStream) {
+		if (zipStream instanceof ZipStreamFacade) {
 			try {
-				((ZipInputStream) zipStream).closeEntry();
+				((ZipStreamFacade) zipStream).closeEntry();
 			} catch (Exception e) {
 				logError(e);
 			}
@@ -482,7 +475,9 @@ public class ZipModel {
 		default:
 			return in;
 		case ContentTypeId.ZIP:
-			return new ZipInputStream(in);
+			return ZipStreamFacade.openForModel(this, in);
+		case ContentTypeId.ZIP_ZSTD:
+			return ZipStreamFacade.openForModel(this, in);
 		case ContentTypeId.TAR:
 			return new TarInputStream(in);
 		case ContentTypeId.GZ:
