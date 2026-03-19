@@ -16,8 +16,8 @@ import org.junit.Test;
 import zipeditor.model.ZipContentDescriber.ContentTypeId;
 
 /**
- * Testfälle für die {@link ZipModel#initialize} Methode: neue Dateien, leere
- * Dateien und existierende Zip-Dateien mit Inhalt.
+ * Test cases for {@link ZipModel#initialize}: new files, empty files,
+ * and existing zip files with content.
  */
 public class ZipModelInitializeTest {
 
@@ -39,9 +39,9 @@ public class ZipModelInitializeTest {
 	@Test
 	public void shouldInitializeWithEmptyFile() throws Exception {
 		tempFile = File.createTempFile("zipeditor-empty", ".zip");
-		// Leere Datei: 0 Bytes
+		// Empty file: 0 bytes
 		try (FileOutputStream fos = new FileOutputStream(tempFile)) {
-			// nichts schreiben
+			// nothing written
 		}
 
 		model = new ZipModel(tempFile, new FileInputStream(tempFile), true);
@@ -78,7 +78,7 @@ public class ZipModelInitializeTest {
 
 	@Test
 	public void shouldInitializeWithEmptyZipFile() throws Exception {
-		// Minimales gültiges leeres Zip (nur End-of-Central-Directory Record)
+		// Minimal valid empty zip (End-of-Central-Directory record only)
 		byte[] emptyZip = { 0x50, 0x4b, 0x05, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
 				0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
 		tempFile = File.createTempFile("zipeditor-emptyzip", ".zip");

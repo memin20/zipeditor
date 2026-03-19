@@ -98,17 +98,17 @@ public class ZipModel {
 			+ TarConstants.NAMELEN; // linkName
 	private static final String ZSTD = null;
 
+	/** Maximum bytes for type detection (entries beyond this limit cannot be detected). */
+	private static final int DETECT_MARK_LIMIT = 1_000_000;
+
 	/**
-	 * Returns null for an empty stream
-	 *
-	 * @param contents
-	 * @return
+	 * Detects the archive type from the stream. Returns null for empty streams.
 	 */
 	public static ContentTypeId detectType(InputStream contents) {
 		if (!contents.markSupported())
 			contents = new BufferedInputStream(contents);
 		try {
-			contents.mark(1000000); // an entry which exceeds this limit cannot be detected
+			contents.mark(DETECT_MARK_LIMIT);
 			byte[] buf = new byte[4];
 			int count = contents.read(buf);
 			contents.reset();
@@ -116,61 +116,71 @@ public class ZipModel {
 				return null;
 			if (Arrays.equals(EMPTY_ZIP, buf))
 				return ContentTypeId.ZIP_FILE;
-			try {
-				ZipEntry nextEntry = new ZipInputStream(contents).getNextEntry();
-				contents.reset();
-				if (nextEntry != null) {
-					boolean hasZstd = ZipImplFacade.containsZstdEntry(contents);
-					contents.reset();
-					return hasZstd ? ContentTypeId.ZIP_ZSTD_FILE : ContentTypeId.ZIP_FILE;
-				}
-			} catch (IOException ioe) {
-				// not a zip archive
-			}
-			try {
-				contents.skip(2);
-				CBZip2InputStream bzip = new CBZip2InputStream(contents);
-				if (isTarArchive(bzip)) {
-					contents.reset();
-					return ContentTypeId.TBZ_FILE;
-				} else {
-					contents.reset();
-					return ContentTypeId.BZ2_FILE;
-				}
-			} catch (IOException ioe) {
-				// thrown in constructor, no bzip2
-			}
-			contents.reset();
-			try {
-				GZIPInputStream gzip = new GZIPInputStream(contents);
-				if (isTarArchive(gzip)) {
-					contents.reset();
-					return ContentTypeId.TGZ_FILE;
-				} else {
-					contents.reset();
-					return ContentTypeId.GZ_FILE;
-				}
-			} catch (IOException ioe) {
-				// thrown in constructor, no gzip
-			}
-			contents.reset();
-			try {
-				new RpmInputStream(contents);
-				contents.reset();
-				return ContentTypeId.RPM_FILE;
-			} catch (IOException e) {
-				// thrown in constructor, no rpm
-			}
-			contents.reset();
 
-			// Es gibt gueltige Tar-Archive ohne TAR-Header, die von
-			// isTarArchive nicht erkannt werden, magic ist dann leer, deshalb
-			// bleibt TAR hier default
-			//
+			ContentTypeId type = tryDetectZip(contents);
+			if (type != null) return type;
+			type = tryDetectBzip2(contents);
+			if (type != null) return type;
+			type = tryDetectGzip(contents);
+			if (type != null) return type;
+			type = tryDetectRpm(contents);
+			if (type != null) return type;
+
+			// Tar as default: valid Tar archives without TAR header are not detected by isTarArchive
 			return ContentTypeId.TAR_FILE;
-
 		} catch (IOException e) {
 			throw new IllegalStateException(e);
+		}
+	}
+
+	private static ContentTypeId tryDetectZip(InputStream contents) throws IOException {
+		try {
+			contents.reset();
+			ZipEntry nextEntry = new ZipInputStream(contents).getNextEntry();
+			contents.reset();
+			if (nextEntry == null)
+				return null;
+			boolean hasZstd = ZipImplFacade.containsZstdEntry(contents);
+			contents.reset();
+			return hasZstd ? ContentTypeId.ZIP_ZSTD_FILE : ContentTypeId.ZIP_FILE;
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	private static ContentTypeId tryDetectBzip2(InputStream contents) throws IOException {
+		try {
+			contents.reset();
+			contents.skip(2);
+			CBZip2InputStream bzip = new CBZip2InputStream(contents);
+			boolean isTar = isTarArchive(bzip);
+			contents.reset();
+			return isTar ? ContentTypeId.TBZ_FILE : ContentTypeId.BZ2_FILE;
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	private static ContentTypeId tryDetectGzip(InputStream contents) throws IOException {
+		try {
+			contents.reset();
+			GZIPInputStream gzip = new GZIPInputStream(contents);
+			boolean isTar = isTarArchive(gzip);
+			contents.reset();
+			return isTar ? ContentTypeId.TGZ_FILE : ContentTypeId.GZ_FILE;
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
+	private static ContentTypeId tryDetectRpm(InputStream contents) throws IOException {
+		try {
+			contents.reset();
+			new RpmInputStream(contents);
+			contents.reset();
+			return ContentTypeId.RPM_FILE;
+		} catch (IOException e) {
+			return null;
 		}
 	}
 
@@ -317,8 +327,8 @@ public class ZipModel {
 	}
 
 	/**
-	 * Erstellt eine ZipFile-Implementierung für random access. Versucht zuerst
-	 * {@link java.util.zip.ZipFile}, bei Fehlern (z.B. Zip64) {@link org.apache.commons.compress.archivers.zip.ZipFile}.
+	 * Creates a ZipFile implementation for random access. Tries
+	 * {@link java.util.zip.ZipFile} first, on errors (e.g. Zip64) {@link org.apache.commons.compress.archivers.zip.ZipFile}.
 	 */
 	protected IZipFileWrapper createZipFile(File path) throws IOException, ZipException {
 		try {

@@ -40,7 +40,7 @@ public class InvalidZip64Test {
 		assertEquals(ContentTypeId.ZIP_FILE, model.getType());
 		Method createZipFile = ZipModel.class.getDeclaredMethod("createZipFile", File.class);
 		createZipFile.setAccessible(true);
-		// Zip64: JavaUtilZipFile schlägt fehl, CompressZipFileWrapper wird als Fallback genutzt
+		// Zip64: JavaUtilZipFile fails, CompressZipFileWrapper is used as fallback
 		assertNotNull(createZipFile.invoke(model, model.getZipPath()));
 		assertEquals(1, model.getRoot().getChildren().length);
 		Node node = model.getRoot().getChildByName("test.txt", false);
