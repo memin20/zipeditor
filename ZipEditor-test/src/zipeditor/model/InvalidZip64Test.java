@@ -2,7 +2,6 @@ package zipeditor.model;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
-import static org.junit.Assert.assertNull;
 
 import java.io.File;
 import java.io.FileInputStream;
@@ -37,11 +36,12 @@ public class InvalidZip64Test {
 	}
 
 	@Test
-	public void shouldOpenWithZipInputStreamFallback() throws Exception {
+	public void shouldOpenZip64WithCompressZipFileFallback() throws Exception {
 		assertEquals(ContentTypeId.ZIP_FILE, model.getType());
 		Method createZipFile = ZipModel.class.getDeclaredMethod("createZipFile", File.class);
 		createZipFile.setAccessible(true);
-		assertNull(createZipFile.invoke(model, model.getZipPath()));
+		// Zip64: JavaUtilZipFile schlägt fehl, CompressZipFileWrapper wird als Fallback genutzt
+		assertNotNull(createZipFile.invoke(model, model.getZipPath()));
 		assertEquals(1, model.getRoot().getChildren().length);
 		Node node = model.getRoot().getChildByName("test.txt", false);
 		assertNotNull(node);

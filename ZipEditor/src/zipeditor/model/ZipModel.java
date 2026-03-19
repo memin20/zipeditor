@@ -23,7 +23,6 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipException;
-import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
@@ -273,56 +272,65 @@ public class ZipModel {
 		try {
 			zipStream = detectStream(inputStream);
 			Enumeration zipEn = null;
-			if (path != null && path.exists() && type == ContentTypeId.ZIP_FILE) {
+			if (path != null && path.exists() && (type == ContentTypeId.ZIP_FILE || type == ContentTypeId.ZIP_ZSTD_FILE)) {
 				zipStream.close();
 				zipStream = null;
-				zipFile = createZipFile(path);
+				zipFile = type == ContentTypeId.ZIP_FILE ? createZipFile(path) : new CompressZipFileWrapper(path);
 				if (zipFile != null)
 					zipEn = zipFile.entries();
 				else
 					zipStream = ZipImplFacade.openForModel(this, new FileInputStream(path));
-			} else if (path != null && path.exists() && type == ContentTypeId.ZIP_ZSTD_FILE) {
-				zipStream.close();
-				zipStream = null;
-				zipFile = new CompressZipFileWrapper(path);
-				zipEn = zipFile.entries();
 			}
 			root = getRoot(zipStream);
 			readStream(zipEn, zipStream, participant, stopNode);
-
 		} catch (IOException e) {
-			e.printStackTrace();
-			// ignore
+			logError(e);
 		} finally {
-			if (zipFile != null) {
-				try {
-					zipFile.close();
-				} catch (IOException e) {
-					logError(e);
-				}
-			} else if (zipStream != null && participant == null) {
-				try {
-					zipStream.close();
-				} catch (IOException e) {
-					logError(e);
-				}
-			}
-			state &= -1 ^ INITIALIZING;
-			state |= INIT_FINISHED;
-			notifyListeners();
-			state &= -1 ^ INIT_FINISHED;
-			if (ZipEditorPlugin.DEBUG)
-				System.out.println(zipPath + " initialized in " + (System.currentTimeMillis() - initTime) + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
+			closeInput(zipFile, zipStream, participant);
+			finishInit();
 		}
 	}
 
+	private void closeInput(IZipFileWrapper zipFile, InputStream zipStream, IModelInitParticipant participant) {
+		if (zipFile != null) {
+			try {
+				zipFile.close();
+			} catch (IOException e) {
+				logError(e);
+			}
+		} else if (zipStream != null && participant == null) {
+			try {
+				zipStream.close();
+			} catch (IOException e) {
+				logError(e);
+			}
+		}
+	}
+
+	private void finishInit() {
+		state &= ~INITIALIZING;
+		state |= INIT_FINISHED;
+		notifyListeners();
+		state &= ~INIT_FINISHED;
+		if (ZipEditorPlugin.DEBUG)
+			System.out.println(zipPath + " initialized in " + (System.currentTimeMillis() - initTime) + "ms"); //$NON-NLS-1$ //$NON-NLS-2$
+	}
+
+	/**
+	 * Erstellt eine ZipFile-Implementierung für random access. Versucht zuerst
+	 * {@link java.util.zip.ZipFile}, bei Fehlern (z.B. Zip64) {@link org.apache.commons.compress.archivers.zip.ZipFile}.
+	 */
 	protected IZipFileWrapper createZipFile(File path) throws IOException, ZipException {
 		try {
 			return new JavaUtilZipFileWrapper(path);
 		} catch (ZipException e) {
 			if (!e.getMessage().contains("Invalid CEN header")) //$NON-NLS-1$
 				throw e;
-			return null;
+			try {
+				return new CompressZipFileWrapper(path);
+			} catch (IOException fallback) {
+				return null;
+			}
 		}
 	}
 
